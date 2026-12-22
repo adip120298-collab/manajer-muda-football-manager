@@ -1,93 +1,47 @@
-name: Build APK Manajer Muda
+name: Build APK dari ZIP
 
 on:
   push:
   workflow_dispatch:
 
-permissions:
-  contents: read
-
 jobs:
   build:
     runs-on: ubuntu-latest
-
+    env:
+      ANDROID_USER_HOME: /home/runner/.android
     steps:
-      - name: Checkout repository
-        uses: actions/checkout@v4
+      - uses: actions/checkout@v4
 
-      - name: Setup Java 17
-        uses: actions/setup-java@v4
+      - uses: actions/setup-java@v4
         with:
           distribution: temurin
-          java-version: '17'
+          java-version: 17
 
-      - name: Setup Gradle 8.7
-        uses: gradle/actions/setup-gradle@v4
+      - uses: gradle/actions/setup-gradle@v4
         with:
-          gradle-version: '8.7'
+          gradle-version: "8.7"
 
-      - name: Find and extract source ZIP
-        shell: bash
+      - name: Ekstrak ZIP
         run: |
-          set -euo pipefail
+          ZIP=$(ls -1 *.zip 2>/dev/null | sort -V | tail -n 1)
+          if [ -z "$ZIP" ]; then echo "::error::Tidak ada file .zip di halaman utama repo"; exit 1; fi
+          echo "Memakai: $ZIP"
+          unzip -q "$ZIP" -d sumber
+          FILE=$(find sumber -name 'settings.gradle*' -not -path '*/__MACOSX/*' | head -n 1)
+          if [ -z "$FILE" ]; then echo "::error::settings.gradle tidak ditemukan di dalam ZIP"; exit 1; fi
+          echo "PROYEK=$(dirname "$FILE")" >> "$GITHUB_ENV"
 
-          ZIP_FILE=$(find "$GITHUB_WORKSPACE" \
-            -maxdepth 2 -type f -iname "*.zip" \
-            ! -path "*/.git/*" | head -n 1)
-
-          if [ -z "$ZIP_FILE" ]; then
-            echo "::error::File ZIP source tidak ditemukan."
-            exit 1
-          fi
-
-          echo "Source ZIP ditemukan: $ZIP_FILE"
-
-          mkdir -p "$RUNNER_TEMP/manajer-muda"
-          unzip -q "$ZIP_FILE" -d "$RUNNER_TEMP/manajer-muda"
-
-          PROJECT_DIR=$(find "$RUNNER_TEMP/manajer-muda" \
-            -type f \( -name "settings.gradle.kts" \
-            -o -name "settings.gradle" \) \
-            -print -quit | xargs -r dirname)
-
-          if [ -z "$PROJECT_DIR" ]; then
-            echo "::error::File settings.gradle tidak ditemukan."
-            find "$RUNNER_TEMP/manajer-muda" -maxdepth 4 -type f
-            exit 1
-          fi
-
-          echo "Folder proyek: $PROJECT_DIR"
-          echo "PROJECT_DIR=$PROJECT_DIR" >> "$GITHUB_ENV"
-
-      - name: Check project structure
-        run: |
-          echo "Memeriksa source Manajer Muda..."
-          ls -la "$PROJECT_DIR"
-          test -d "$PROJECT_DIR/app"
-          test -f "$PROJECT_DIR/app/build.gradle.kts" \
-            -o -f "$PROJECT_DIR/app/build.gradle"
-
-      - name: Build APK Debug
-        shell: bash
-        run: |
-          set -o pipefail
-          gradle --no-daemon \
-            --stacktrace \
-            -p "$PROJECT_DIR" \
-            assembleDebug 2>&1 | tee "$GITHUB_WORKSPACE/build-log.txt"
-
-      - name: Upload APK
-        if: success()
-        uses: actions/upload-artifact@v4
+      # Menyimpan kunci tanda tangan debug agar APK berikutnya bisa menimpa yang lama
+      - uses: actions/cache@v4
         with:
-          name: Manajer-Muda-APK
-          path: ${{ env.PROJECT_DIR }}/app/build/outputs/apk/debug/*.apk
+          path: /home/runner/.android/debug.keystore
+          key: debug-keystore-v1
+
+      - name: Build APK
+        run: gradle -p "$PROYEK" assembleDebug
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: ManajerMuda-apk
+          path: ${{ env.PROYEK }}/app/build/outputs/apk/debug/*.apk
           if-no-files-found: error
-
-      - name: Upload Build Log
-        if: always()
-        uses: actions/upload-artifact@v4
-        with:
-          name: Manajer-Muda-Build-Log
-          path: build-log.txt
-          if-no-files-found: warn
